@@ -15,9 +15,9 @@ Everything tested with Playwright (Chromium + WebKit) and the local Ollama model
 
 | Task | Result |
 |---|---|
-| 1. Spec #03 | [`browser-only-report.html`](browser-only-report.html). Verdict: **feasible, but not for V1**, because it would replace opencode. Options A/B/C; C (local-first hybrid) is the recommended path if offline matters later. Backed by 11 spikes in `spikes/` + [`research-notes.md`](research-notes.md) + 5 diagrams in `docs/diagrams/browser-only-*`. |
+| 1. Spec #03 | [`browser-only-report.md`](browser-only-report.md). Verdict: **feasible, but not for V1**, because it would replace opencode. Options A/B/C; C (local-first hybrid) is the recommended path if offline matters later. Backed by 11 spikes in `spikes/` + [`research-notes.md`](research-notes.md) + 5 diagrams in `docs/diagrams/browser-only-*`. |
 | 2. Demo vault | `mylife_wiki` HEAD is vault **"My Life Wiki"** (`my-life-wiki`) in the dev stack, from a local bare copy (never pushes to GitHub). Exploratory suites in `tmp/explore/` (5 rounds) found **3 bugs, all fixed test-first**: emptied folders after delete (#13), emptied folders after discard (#28), and the editor keeping discarded text, which the next keystroke saved back (#31). |
-| 3. V1 plan | [`../../changes/v1/v1-plan.html`](../../changes/v1/v1-plan.html): 0 open bugs, 35 open enhancements. Proposed milestones: V1.0 ship & harden → V1.1 skills → V1.2 query / V1.3 capture+ingest / V1.4 trust & sync → V1.5 dogfood week. |
+| 3. V1 plan | [`../../changes/v1/v1-plan.md`](../../changes/v1/v1-plan.md): 0 open bugs, 35 open enhancements. Proposed milestones: V1.0 ship & harden → V1.1 skills → V1.2 query / V1.3 capture+ingest / V1.4 trust & sync → V1.5 dogfood week. |
 | Gates | unit 197/197, e2e 197 passed / 1 skipped, typecheck + lint clean. Commits `0e5a3a0`, `3b14826` on `main`, **not pushed**. |
 
 **Open questions for you:** see the V1 plan §5 (server/access model, prod model, mail/Instagram ingest in V1?, plan mode). Also: should I push? Should I file issues for the 3 fixed bugs (so far they only exist as commits)?

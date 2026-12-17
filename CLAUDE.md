@@ -10,24 +10,12 @@ don't translate or normalize it.
 
 ## Reports and docs
 
-- Reports and docs (research, analyses, plans for the user to read) are **HTML** by default. Use
-  **Markdown** instead when the user is likely to edit the document a lot. If unsure which, ask.
-- **HTML reports are generated from Markdown with md2html** (plugin `md2html@till-claude-code-marketplace`,
-  enabled in `.claude/settings.json`). Write and edit the `.md` with `/md2html:write`; never edit the
-  generated `.html` next to it. Build and check only through the plugin (`/md2html:build`, `--check`);
-  there is no local copy of the tool and no `just` recipe. Missing functionality goes into the plugin in
-  the marketplace repo, not into local scripts. A new report must be added to `sources` and `reports`
-  (menu bar) in `reports.json`.
-- The look is md2html's `base.css` (the Apple-like house style: light + dark, phone width) plus the small
-  project theme `specs/reports-theme.css`. The layout (menu bar, title + icon, Created / Last edited /
-  Status, subtitle, TL;DR, TOC, numbered sections, figures with `.mmd` source links) is derived from the
-  frontmatter and plain Markdown; the cheat sheet ships with `/md2html:write`.
-- Content rules the tool can't enforce: TL;DR first (answer, then the few reasons, then the
-  recommendation), sources / appendix last, bump `edited` on every content edit, diagrams as pre-rendered
-  SVGs next to their `.mmd` (Mermaid is not rendered by the build).
-- Exception: `specs/research/features/feature-report.html` is interactive and still built by
+- Reports and docs (research, analyses, plans for the user to read) are **Markdown**. TL;DR first
+  (answer, then the few reasons, then the recommendation), sources / appendix last, bump `edited` on every
+  content edit, diagrams as pre-rendered SVGs next to their `.mmd`.
+- Exception: `specs/research/features/feature-report.html` is interactive and built by
   `node specs/research/features/build-report-html.mjs` from `feature-report.md`; its menu bar comes from
-  `specs/reports-nav.js`, so keep that list in sync with `reports.json`.
+  `specs/reports-nav.js`, which lists the other reports.
 
 ## Status
 

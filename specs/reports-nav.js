@@ -1,15 +1,15 @@
-// Menu bar and header-block styles for the interactive feature report (specs/research/features), which is not
-// built by md2html; the other reports get their menu bar from reports.json. It loads this file with
+// Menu bar and header-block styles for the interactive feature report (specs/research/features); the other
+// reports are Markdown and the menu bar links to their `.md`. It loads this file with
 // <script src="../../reports-nav.js" defer></script>. To add a report, add a line to REPORTS
 // and that script tag to the report's <head>.
 const REPORTS = [
   ['research/features/feature-report.html', 'Features'],
-  ['research/browser-only/browser-only-report.html', 'Browser-only'],
-  ['changes/v1/v1-plan.html', 'V1 plan'],
-  ['research/prod-env/prod-env-report.html', 'Prod environment'],
-  ['research/run-2026-10-21/run-2026-10-21-report.html', 'Run 2026-10-21'],
-  ['research/run-2026-10-22/run-2026-10-22-report.html', 'Run 2026-10-22'],
-  ['research/ipad-dev/ipad-dev-report.html', 'iPad dev'],
+  ['research/browser-only/browser-only-report.md', 'Browser-only'],
+  ['changes/v1/v1-plan.md', 'V1 plan'],
+  ['research/prod-env/prod-env-report.md', 'Prod environment'],
+  ['research/run-2026-10-21/run-2026-10-21-report.md', 'Run 2026-10-21'],
+  ['research/run-2026-10-22/run-2026-10-22-report.md', 'Run 2026-10-22'],
+  ['research/ipad-dev/ipad-dev-report.md', 'iPad dev'],
 ];
 
 const base = document.currentScript.src;

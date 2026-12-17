@@ -7,7 +7,6 @@
 marketplaces=(tillg/till-claude-code-marketplace mattpocock/skills anthropics/claude-plugins-official)
 plugins=(
   spec@till-claude-code-marketplace
-  md2html@till-claude-code-marketplace
   autonomous@till-claude-code-marketplace
   mattpocock-skills@mattpocock
   claude-security@claude-plugins-official

@@ -11,7 +11,7 @@ Task: `/autonomous` + `/implement spec #05` ([`prod_env.md`](prod_env.md)).
 
 ## Outcome
 
-[`prod-env-report.html`](prod-env-report.html). Verdict: **Hetzner CX23 (≈ €10/mo incl. VAT with
+[`prod-env-report.md`](prod-env-report.md). Verdict: **Hetzner CX23 (≈ €10/mo incl. VAT with
 backups + vault volume) behind Tailscale (zero open ports), disk check before each vault clone.**
 Oracle Always Free is the only real free tier that fits, but idle reclamation makes it a staging
 option, not prod. Backed by 4 desk-research notes (`notes-*.md`, primary sources, fetched

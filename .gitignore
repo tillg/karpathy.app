@@ -20,21 +20,6 @@ dist/
 test-results/
 playwright-report/
 
-# md2html spec viewer (/spec:view): generated spec HTML and the index are local-only
-specs/**/*.html
-!specs/research/browser-only/browser-only-report.html
-!specs/changes/v1/v1-plan.html
-!specs/research/prod-env/prod-env-report.html
-# hand-written / separately built HTML under specs/ stays committed
-!specs/research/features/feature-report.html
-!specs/01_mvp/layouts/*.html
-!specs/research/browser-only/spikes/**/*.html
-!specs/changes/*/ui/*-mockup.html
-/index.html
-!specs/**/*-report.html
-/DECISIONS.html
-# md2html previews of ADRs (not reports): a stray one blocks `just release` (dirty tree)
-docs/adr/*.html
 _site/
 
 # Git worktrees of parallel agents (CLAUDE.md: worktrees go in .worktrees/)

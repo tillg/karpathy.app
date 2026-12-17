@@ -216,13 +216,10 @@ Feature ideas from similar projects (30, ranked, filed as issues #64–#93):
 [`specs/research/features/feature-report.md`](specs/research/features/feature-report.md) (interactive version:
 `feature-report.html`, rebuilt with `node specs/research/features/build-report-html.mjs`).
 Browser-only (serverless) architecture research with spikes:
-[`specs/research/browser-only/browser-only-report.html`](specs/research/browser-only/browser-only-report.html).
-V1 plan draft (an open change): [`specs/changes/v1/v1-plan.html`](specs/changes/v1/v1-plan.html).
+[`specs/research/browser-only/browser-only-report.md`](specs/research/browser-only/browser-only-report.md).
+V1 plan draft (an open change): [`specs/changes/v1/v1-plan.md`](specs/changes/v1/v1-plan.md).
 Production environment research (hosters and free tiers, Hetzner vs IONOS, security, disk space):
-[`specs/research/prod-env/prod-env-report.html`](specs/research/prod-env/prod-env-report.html).
-Generating the reports from Markdown (done, now the md2html plugin):
-[`specs/06_md_to_html/` at 5347702](https://github.com/tillg/karpathy.app/tree/53477023d48752e5bc4c37b68a552dddfdac5ea8/specs/06_md_to_html).
-These HTML reports are generated from the `.md` next to each (see [Reports](#reports)).
+[`specs/research/prod-env/prod-env-report.md`](specs/research/prod-env/prod-env-report.md).
 UI layout prototypes from the MVP design (layout 07 was built) —
 **[view rendered](https://raw.githack.com/tillg/karpathy.app/9c25f7242ad08a53ac6d57ec57180036a4c9a14e/specs/01_mvp/layouts/index.html)**.
 
@@ -427,7 +424,7 @@ Supporting skills called by the ones above: `grilling`, `domain-modeling`, `rese
 [till-claude-code-marketplace](https://github.com/tillg/till-claude-code-marketplace) and Matt
 Pocock's [`mattpocock/skills`](https://github.com/mattpocock/skills) marketplace (both with
 auto-update), and enables `spec` (spec workflow: `/spec:explore`, `/spec:propose`, `/spec:grill`,
-`/spec:apply`, …), `md2html`, `mattpocock-skills` (needed by `/spec:grill`) and `claude-security`
+`/spec:apply`, …), `mattpocock-skills` (needed by `/spec:grill`) and `claude-security`
 from the official marketplace. The spec skills come only from there: the `.claude/skills/` above are
 a different, vendored set.
 
@@ -444,20 +441,6 @@ starts:
 ```bash
 bash scripts/claude-plugins.sh
 ```
-
-### Reports
-
-Reports under `specs/` are Markdown (`*-report.md`, `v1-plan.md`) rendered to self-contained HTML
-by the [md2html](https://github.com/tillg/till-claude-code-marketplace/tree/main/plugins/md2html)
-plugin, used only through its skills (no local copy of the tool):
-
-| Skill | Use |
-|---|---|
-| `/md2html:write` | Write or edit a report (the `.md`); the plugin's hook lints every edit |
-| `/md2html:build` | Build the HTML; `--check` fails on lint errors, non-canonical Markdown or stale HTML |
-
-Config: `reports.json` (which files, menu bar, brand, theme); theme: `specs/reports-theme.css`.
-Improvements go into the plugin in the marketplace repo, not into local scripts.
 
 ## Website
 
