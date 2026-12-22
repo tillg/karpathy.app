@@ -154,22 +154,23 @@ describe('chat API against a real opencode container', () => {
     expect(sh(t.vaults.vaultRootDir(t.id), 'rev-parse', 'HEAD').trim()).toBe(remoteHead);
   });
 
-  it('one running turn per vault: a second chat queues and starts after the first is idle', async () => {
+  it('one running turn per chat: its next prompt waits for the first, another chat does not (#174)', async () => {
     const t = await setup();
     const a = (await t.api.post(`/vaults/${t.id}/chats`)).body.chatId;
     const b = (await t.api.post(`/vaults/${t.id}/chats`)).body.chatId;
-    const states: string[] = [];
     await t.api.post(`/vaults/${t.id}/chats/${a}/prompt`, { text: 'first' });
-    await t.api.post(`/vaults/${t.id}/chats/${b}/prompt`, { text: 'second' });
-    states.push(t.chat.turnState(t.id, b));
+    await t.api.post(`/vaults/${t.id}/chats/${a}/prompt`, { text: 'second' });
+    await t.api.post(`/vaults/${t.id}/chats/${b}/prompt`, { text: 'other' });
     await waitIdle(t.chat, t.id, a);
     await waitIdle(t.chat, t.id, b);
-    expect(states[0]).toBe('queued');
-    const msgsA = (await t.raw.session.messages({ directory: t.dir, sessionID: a })).data!;
-    const msgsB = (await t.raw.session.messages({ directory: t.dir, sessionID: b })).data!;
-    const aEnd = Math.max(...msgsA.map((m) => (m.info.time as { completed?: number; created: number }).completed ?? m.info.time.created));
-    const bUser = msgsB.find((m) => m.info.role === 'user')!.info.time.created;
-    expect(bUser).toBeGreaterThanOrEqual(aEnd);
+    const infos = async (id: string) => (await t.raw.session.messages({ directory: t.dir, sessionID: id })).data!.map((m) => m.info);
+    const ofA = await infos(a);
+    const [first, second] = ofA.filter((m) => m.role === 'user');
+    const reply = ofA.find((m) => m.role === 'assistant' && m.parentID === first!.id)!;
+    expect(second!.time.created).toBeGreaterThanOrEqual((reply.time as { completed?: number; created: number }).completed ?? reply.time.created);
+    // Sent last, it still started before the first chat's second prompt.
+    const other = (await infos(b)).find((m) => m.role === 'user')!;
+    expect(other.time.created).toBeLessThanOrEqual(second!.time.created);
   });
 
   it('queued turn says what it waits for (sync), messages carry the model that ran', async () => {

@@ -1,7 +1,7 @@
 ---
 title: "Architecture: karpathy.app"
 created: 2026-10-01
-edited: 2026-11-16
+edited: 2026-12-22
 ---
 
 # Architecture: karpathy.app
@@ -278,12 +278,12 @@ flowchart TB
 | `bases.ts` | Bases query tables (#91): `parseBase` (YAML via `yaml`, core schema; v1 subset, `BaseError` `base-invalid` / `base-unsupported` → 422), a Pratt parser and evaluator for filter expressions (unsupported names refused before any file is read), and the file index: per vault root, every file's size, times, frontmatter, tags and link references as written (`linkRefs`; not the full text), re-read only when size or mtime changed (stat per query, no watcher coupling); links are resolved per query with the shared basename index of `resolveWikilink` (one bucket per link, not a scan of every path). `forgetBaseIndex(root)` drops a root's index when the vault is removed or its root, branch or repo changes (and when a watcher starts). `queryBase` filters, sorts (empty last, path as tie-break), caps at `limit` / 500 rows and serializes cells (`BaseCell`: dates as `YYYY-MM-DD[ HH:mm]`, `file.name` / `basename` / `path` as links). `POST /vaults/:id/base` `{ source }`. |
 | `lock.ts` | Per-vault reader/writer lock with writer preference (shared: `save`, `turn`, and `fetch` and `refresh` through `tryShared`, which never queues; exclusive: every other git operation). `fetch` and `refresh` are quiet: they don't change `busy`. `holds(label)` tells whether a shared holder with that label exists. |
 | `watcher.ts` | chokidar on the vault root, 300 ms debounce → `files-changed` + status events; every raw event also goes undebounced to the search index (`onEvent`). |
-| `chat.ts` | Chats and turns: per-vault queue (one running turn; up to 10 prompts of a chat wait, each with an id, #155), pull before each turn, stream fan-out, abort, adoption of busy sessions after a restart. Also the command list (`commands()`, name-clash rule, skill stamp and refresh) and command turns (`instructionsFor`) ([Commands](#commands)). |
+| `chat.ts` | Chats and turns: one running turn per chat, chats side by side (#174); per-vault queue (up to 10 prompts of a chat wait, each with an id, #155), pull before a turn that has the vault to itself, send now, stream fan-out, abort, adoption of busy sessions after a restart. Also the command list (`commands()`, name-clash rule, skill stamp and refresh) and command turns (`instructionsFor`) ([Commands](#commands)). |
 | `harness/opencode.ts`, `harness/map.ts` | The only code that knows opencode: an ACP-shaped `Harness` interface (`commands(dir)`, `refresh(dir)` next to prompt, models and events) and the mapping of opencode events to app events. Tool names live only here: `WRITE_TOOLS` set `ToolCall.writes`, `OPEN_TOOLS` (`open_note`) set `ToolCall.opens`; `ToolCall.suggestion` is set from the `prompt` of `suggest_next`; `ToolCall.url` is set for `webfetch`, `open_url` and `save_url` (also in `WRITE_TOOLS`, so a download is a changed file and gets an AI stamp). `move_to_sources` is in `WRITE_TOOLS` too: its chip path is `Sources/<name>`, `writtenPaths` reports every moved file's old and new path from the tool's `metadata.files`. Context usage (#140): `mapMessageInfo` sets an assistant message's `context.used` from its `tokens` (`total`, else input + output + reasoning + cache read + write; 0 → none), and the harness adds `context.limit` by the message's model on chat load and stream, from `ModelLimits`. See [Chat context usage](#chat-context-usage). Error origin (#169): an assistant message's error carries `errorOrigin` (`ErrorOrigin`: `{ kind: 'tool', tool }` or `{ kind: 'model' }`; none for `MessageAbortedError`), and the stream's `error` event `origin` (none for the backend's own errors). On a load `mapMessages` takes the message's tool that was still running when it failed (opencode marks those `error` "Tool execution aborted" with `metadata.interrupted`); live, where a message comes without parts, `ErrorOrigins` (one per event subscription) follows each session's running tool calls: opencode publishes `session.error` while the tool still runs, sets the session `idle`, then aborts the tool, sends the message with its error and sets `idle` again; an aborted tool's part update re-enters it after the first idle, the last idle frees the session. The web's `errorLine()` (`lib/chat.ts`) makes the pill text. Usage (#150): `Harness.usageSessions(dir)` lists every session of a directory, children included and without a limit (`usageSessions()` in `map.ts`), and `Harness.sessionUsage(dir, id)` maps a session's messages to `UsageRow`s (`usageRows()`: per assistant message `created`, `provider/model`, tokens, cost, `completed`; metadata only). |
 | `usage.ts` | `UsageService.report(days)` (#150): lists each vault's sessions through a `UsageSource`, reads a session's rows only when its `time.updated` moved (cache per directory and session, concurrency 4, unfinished replies not cached), sums by day (process timezone), model and vault; a failing vault is logged and left out. See [Admin mode](#admin-mode). |
 | `metrics.ts` | `MetricsSampler` (#150): samples CPU, memory, load, the vaults and config disks and opencode's health every 30 s, keeps 7 days in memory and in `<CONFIG_DIR>/metrics.jsonl`, `report(range)` averages into ≤ 240 points. Host readers and the clock are injectable. See [Admin mode](#admin-mode). |
 | `harness/context-cache.ts` | Pure (#140): `lastEntries(sessions, cache, fetchLast)` gives each listed chat its `lastEntryAt` (newest message, any role) and `context` (last assistant message), fetching `session.messages(limit 4)` only for sessions whose `time.updated` moved (concurrency 4, a failed fetch retried next list), and sorts by `lastEntryAt ?? updatedAt`, newest first; `ModelLimits` caches each model's `limit.context` from `models()` and reloads on an unknown model. |
-| `browser-calls.ts` | `BrowserCalls` (on `Vaults`, #151): the pending browser calls of every vault, the answer files and the deadline ([Browser tools and local time](#browser-tools-and-local-time)). `chat.ts` opens a call when a mapped browser tool part is `running` and closes it when the part leaves `running`, and `closeVault`s at the turn's end. |
+| `browser-calls.ts` | `BrowserCalls` (on `Vaults`, #151): the pending browser calls of every vault, the answer files and the deadline ([Browser tools and local time](#browser-tools-and-local-time)). `chat.ts` opens a call when a mapped browser tool part is `running` and closes it when the part leaves `running`, and ends the turn's calls with it (`closeVault` for the vault's last running turn). |
 | `harness/local-time.ts` | Pure (#151): `localTimeLine(now, timeZone?, locale?)`, the hidden line with the user's local time that `promptParts` adds to every prompt; its wording is `prompts/local-time.md`. |
 | `harness/command.ts` | Pure: `parseCommand`, `expandCommand`, `withoutBaseDir`, `commandInstructions` (renders `prompts/command-turn.md`). |
 | `commit-message.ts` | Proposes commit messages with a throwaway, tool-less session; marked as a running proposal so a skill refresh doesn't cut it off. `commitRequest(files, stat, diff)` renders the user message from `prompts/commit-message-request.md` (diff cut at 32 KB). |
@@ -694,6 +694,21 @@ sequenceDiagram
   B->>B: release lock, files-changed via watcher
 ```
 
+- **Parallel turns** (#174): `VaultChats.running` holds one `Running` per chat. `kick()` starts the oldest queued prompt
+  of a chat without a turn, then the next chat's; one start at a time, so prompts sent together share one pull.
+  `turnLock`: while other turns hold the lock, `tryShared('turn')` joins them without a pull or skill refresh (a pull
+  needs the vault to itself; `instance.dispose` would end their sessions). With a pull or commit waiting, or pictures being tidied, it queues for the exclusive lock instead, so a
+  commit is never starved. opencode's `file.edited` names no session, so the written paths are kept per vault and the
+  attachment tidy runs when the last running turn ends.
+- **Turn end:** a turn counts as started on opencode's `busy`, not when `promptAsync` returns. An abort emits `idle`
+  twice, and the second can arrive after the chat's next prompt was sent. Missed events: the 3 s poll of the busy list.
+- **Reconnect in the middle of a reply:** opencode stores a text part only once it is complete. `VaultChats.live` keeps the
+  running turn's text and thinking parts per chat, and `stream()` sends them first, so a reopened chat shows the reply
+  from its start.
+- **Send now:** `POST /vaults/:id/chats/:chatId/queue/:promptId/now` (`sendNow`, `404 not-queued` once started) moves the
+  prompt to the front of its chat's queue and aborts the chat's running turn; a turn opencode hasn't reported busy yet is
+  aborted once it has, so its prompt is stored and not lost. Unlike Stop it hands nothing back. The web's Ctrl/Cmd+Enter
+  posts the prompt, then calls it.
 - **Queued prompts** (#155): `ChatService` keeps one FIFO queue per vault; each entry (`Turn`) has an id, its chat,
   text, attachments, client context and, when it was sent while its chat was busy, its `openPage` (written to the
   open-page file when its turn starts, so the running turn keeps reading its own page). `prompt()` no longer refuses a
@@ -715,8 +730,11 @@ sequenceDiagram
   into the pending bubble (a pending bubble still waiting for its POST's answer with the same text and files is that
   entry) and hands back one that never ran; `withReturned` merges returned prompts into the composer. A failed pull before a turn removes that turn by
   identity: one taken back while it waited for the lock leaves the queue's next prompt alone. A prompt is never sent into
-  a busy opencode session (as Claude Code's mid-turn messages are): the per-vault lock, the pull before each turn and
-  the idle-based turn end all rely on one prompt per turn, so the queue stays in the backend.
+  a busy opencode session (as Claude Code's mid-turn messages are): the turn's lock and its idle-based end rely on one
+  prompt per turn, so the queue stays in the backend, and send now interrupts instead.
+- **Server reachable?** `lib/reach.ts` (`watchServer`) asks `/api/health`, which the service worker never answers from
+  its cache; `navigator.onLine` knows nothing about Tailscale. The store's `online` is its result, so read-only, drafts
+  and the disabled chat follow it; `reach` picks the text of the bar in `Shell`.
 
 - **Request/response** JSON over `fetch`; **streams** as NDJSON over `fetch` (no WebSockets, no SSE to the browser):
   the vault event stream (`status`, `files-changed`, the agents move, `browser-call` / `browser-call-done`, `chat-title`; never ends)
@@ -1019,16 +1037,16 @@ sequenceDiagram
   - `open`: when a mapped part of a browser tool enters `running`; keeps `{ vaultId, chatId, callId, tool, input,
     tabId, deadline }` in memory and emits `browser-call`. Idempotent per vault + chat + call id (parts update several
     times; providers reuse ids like `call_0` across chats). `input` is `{}` today.
-  - The tab is the vault's running turn's `tabId`, also when the tool runs in a subagent (`task`) session (a vault runs
-    one turn at a time). An adopted turn (backend restart) and a turn without `tabId` have none: the event carries
+  - The tab is the `tabId` of the chat's running turn; for a subagent (`task`) session, of the chat that
+    `Harness.rootSession` finds by walking up `parentID`. An adopted turn (backend restart) and a turn without `tabId` have none: the event carries
     `tabId: null`, no tab answers, the tool times out.
   - `answer`: `404` unknown or expired call, `409` already answered, `400` when the body fails the tool's schema.
     Writes `<vaults>/.browser-calls/<fileKey(chat)>/<fileKey(call)>.json` (temp file + rename), once (an in-memory
     flag, reset when the write fails so the tab can retry), then emits `browser-call-done`. The position is passed on as
     the browser gave it, unrounded.
   - Close: the part leaving `running`, or the deadline (90 s + 5 s grace) → drop the call, emit `browser-call-done`,
-    remove a stale answer file. The turn's end (abort included) calls `closeVault`, which closes every call of the
-    vault, subagent sessions too; `removeChat` runs when a chat is deleted and when an adopted turn ends.
+    remove a stale answer file. The turn's end (abort included) closes the calls of its chat and subagent sessions
+    (`removeChat`), the vault's last running turn those of the whole vault (`closeVault`); `removeChat` also runs when a chat is deleted and when an adopted turn ends.
   - `pending(vaultId)`: what a newly connected vault event stream receives after `status` and the replayed agents
     move (`app.ts` events route).
 - Prompt body `tabId`: `^[A-Za-z0-9-]{8,64}$`, optional, stored on the queued `Turn` (`config.json` `queued`) and on the
@@ -2453,7 +2471,8 @@ The ones that shape the whole system:
 - **Every model on OpenRouter, no local model server**: a local model was weak (three `@llm` tests
   failed on it), CPU-only in the Rancher VM or a host dependency on the Mac's GPU, and it needed a relay per stack
   to keep its admin API away from a prompt-injected AI. One mental model: tests run what ships; cost is a key and
-  per-token spend (the budget is fine). Offline lifecycle tests use `DEAD_MODEL` instead of a model.
+  per-token spend (the budget is fine). Offline lifecycle tests use `DEAD_MODEL` instead of a model; tests of running turns (`chat-parallel.test.ts`)
+  use `HANGING_MODEL`, whose provider accepts the request and never answers.
 - **One settings directory, rendered for each component** (#133): before it, the model alone sat in nine places
   (compose defaults and overrides, `group_vars`, `env.j2`, the dev opencode config fixture, the config store) and a persisted Admin
   choice silently pinned it. A central file plus sparse environment files shows what makes an environment different;

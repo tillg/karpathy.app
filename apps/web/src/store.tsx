@@ -9,6 +9,7 @@ import { invalidate } from './lib/media';
 import { readNdjson } from './lib/ndjson';
 import { DEFAULT_SCHEMA, parseSchema, SCHEMA_PATH, type Schema } from './lib/schema';
 import { loadSortFilter, saveSortFilter, usesDates, type TreeSortFilter } from './lib/tree';
+import { watchServer, type Reach } from './lib/reach';
 import { formatAdminRoute, formatRoute, parseRoute, routeState, type AdminSection, type RouteState } from './lib/route';
 import { fileKind, viewMode } from './lib/lang';
 import { parseWikilink, resolveWikilink } from './lib/wikilink';
@@ -84,16 +85,11 @@ const headingLine = (text: string, heading: string) => {
   return i >= 0 ? i + 1 : undefined;
 };
 
-function useOnline() {
-  const [online, setOnline] = useState(navigator.onLine);
-  useEffect(() => {
-    const on = () => setOnline(true);
-    const off = () => setOnline(false);
-    addEventListener('online', on);
-    addEventListener('offline', off);
-    return () => { removeEventListener('online', on); removeEventListener('offline', off); };
-  }, []);
-  return online;
+function useReach() {
+  // Taken as online until the first check answers, so a normal start doesn't flash a banner.
+  const [reach, setReach] = useState<Reach>(navigator.onLine ? 'online' : 'offline');
+  useEffect(() => watchServer(setReach), []);
+  return reach;
 }
 
 export function useMedia(q: string) {
@@ -146,7 +142,8 @@ function useVaultEvents(vaultId: string | null, enabled: boolean, onEvent: (vaul
 }
 
 function useAppState() {
-  const online = useOnline();
+  const reach = useReach();
+  const online = reach === 'online';
   const phone = useMedia('(max-width: 699px)');
   const wide = useMedia('(min-width: 1024px)');
 
@@ -189,6 +186,15 @@ function useAppState() {
     void reloadVaults();
     api.settings().then(setSettings).catch(() => {});
   }, [reloadVaults]);
+  // The server answers again: what couldn't load meanwhile is loaded now.
+  const wasOnline = useRef(online);
+  useEffect(() => {
+    if (online && !wasOnline.current) {
+      void reloadVaults();
+      api.settings().then(setSettings).catch(() => {});
+    }
+    wasOnline.current = online;
+  }, [online, reloadVaults]);
   useEffect(() => {
     if (!vaults?.some((v) => v.state === 'cloning')) return;
     const t = setInterval(() => void reloadVaults(), 2000);
@@ -952,7 +958,7 @@ function useAppState() {
   const readOnly = !online || conflict;
 
   return {
-    online, phone, wide, toast, toastMsg,
+    online, reach, phone, wide, toast, toastMsg,
     vaults, reloadVaults, settings, setSettings, active, activeId, setActiveId, usable,
     status, setStatus, pull, pulling, files, paths, refreshFiles, changesNonce, mediaEpoch,
     agentsMove, dismissAgentsMove: () => setAgentsMove(null), commandsNonce, chatTitle,

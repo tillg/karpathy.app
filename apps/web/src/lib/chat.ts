@@ -11,6 +11,8 @@ export interface ChatView extends ChatDetail {
   errorOrigin?: ErrorOrigin;
   /** The queued prompt that last left the queue to run (#155): shown as the pending bubble until its message arrives. */
   started?: QueuedPrompt;
+  /** The chat's user messages when it left the queue: its own may arrive before the bubble is made. */
+  startedCount?: number;
 }
 
 /** Applies one stream event to the chat (pure). */
@@ -22,7 +24,7 @@ export function applyChatEvent(c: ChatView, e: ChatEvent): ChatView {
       return { ...c, error: e.message, errorOrigin: e.origin };
     case 'queue': {
       const started = e.started ? c.queued.find((q) => q.id === e.started) : undefined;
-      return { ...c, queued: e.queued, ...(started ? { started } : {}) };
+      return { ...c, queued: e.queued, ...(started ? { started, startedCount: userCount(c) } : {}) };
     }
     case 'message': {
       const i = c.messages.findIndex((m) => m.id === e.message.id);
@@ -213,7 +215,7 @@ export function adoptStarted(p: PendingPrompt | null, c: ChatView): { pending: P
   const s = c.started;
   if (!s || p?.id === s.id) return null;
   if (p && unsentIs(p, s)) return { pending: { ...p, id: s.id, sent: true }, restore: null };
-  const pending: PendingPrompt = { id: s.id, text: s.text, ...(s.attachments?.length ? { attachments: s.attachments } : {}), userCount: userCount(c), sent: true, ran: false };
+  const pending: PendingPrompt = { id: s.id, text: s.text, ...(s.attachments?.length ? { attachments: s.attachments } : {}), userCount: c.startedCount ?? userCount(c), sent: true, ran: false };
   return { pending, restore: p && !p.ran && userCount(c) <= p.userCount ? p : null };
 }
 

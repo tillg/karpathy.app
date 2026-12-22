@@ -91,7 +91,7 @@ export class BrowserCalls {
     await rm(this.dir(chatId), { recursive: true, force: true });
   }
 
-  /** The vault's turn ended (one turn at a time): its calls are over, those of subagent sessions included. */
+  /** The vault's last running turn ended: its calls are over, those of subagent sessions included. */
   async closeVault(vaultId: string): Promise<void> {
     const chats = new Set([...this.calls.values()].filter((p) => p.vaultId === vaultId).map((p) => p.chatId));
     for (const chatId of chats) await this.removeChat(vaultId, chatId);

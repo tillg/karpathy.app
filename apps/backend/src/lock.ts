@@ -1,6 +1,6 @@
 /**
- * Per-vault lock (mvp §2.4 "Vault lock"). Shared holders: file saves and a running AI
- * turn, and opportunistically a background fetch. Exclusive holders: pull, commit, discard,
+ * Per-vault lock (mvp §2.4 "Vault lock"). Shared holders: file saves and the running AI
+ * turns, and opportunistically a background fetch. Exclusive holders: pull, commit, discard,
  * conflict resolution, clone, remove. Exclusive waiters block new shared holders (writer
  * preference), so a commit is never starved by a stream of saves.
  */
@@ -32,6 +32,11 @@ export class VaultLock {
   /** Whether a shared holder with this label holds the lock. */
   holds(label: SharedLabel): boolean {
     return [...this.shared.values()].includes(label);
+  }
+
+  /** How many shared holders with this label hold the lock. */
+  count(label: SharedLabel): number {
+    return [...this.shared.values()].filter((l) => l === label).length;
   }
 
   get isFree(): boolean {

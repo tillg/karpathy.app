@@ -373,9 +373,22 @@ function Conversation({ vaultId, chatId }: { vaultId: string; chatId: string }) 
     if (a) setSaid(a);
   }, [chat]);
 
+  // Follows the reply only while the list is at the end: scrolled up, the user reads (#173). `atEnd` changes on a
+  // scroll, never because the text grew.
+  const atEnd = useRef(true);
+  const lastTop = useRef(0);
+  const onScroll = (e: { currentTarget: Element }) => {
+    const { scrollTop, scrollHeight, clientHeight } = e.currentTarget;
+    const gap = scrollHeight - clientHeight - scrollTop;
+    // Only a move up leaves the end: text may have grown before the event of our own scroll to the end arrives. A move
+    // down needn't hit the end exactly, since a fast reply grows under it.
+    if (scrollTop < lastTop.current) atEnd.current = gap <= 4;
+    else if (gap <= 150) atEnd.current = true;
+    lastTop.current = scrollTop;
+  };
   useEffect(() => {
     const el = scroller.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    if (el && atEnd.current) el.scrollTop = el.scrollHeight;
   }, [chat, pending]);
   // A list that was at the end stays there when its width changes and the text reflows (#105);
   // one scrolled up keeps its position.
@@ -428,6 +441,10 @@ function Conversation({ vaultId, chatId }: { vaultId: string; chatId: string }) 
       el.style.height = '';
       el.style.height = `${Math.min(120, el.scrollHeight)}px`;
     });
+  };
+  /** Send now: interrupts the reply; the queued prompt runs next. One that started meanwhile needs nothing. */
+  const sendNow = async (id: string) => {
+    try { await api.sendNow(vaultId, chatId, id); } catch (e) { if (!(e instanceof ApiError && e.code === 'not-queued')) toast(errorText(e)); }
   };
   /** Edit: the queued prompt leaves the queue for the composer (#155). */
   const editQueued = async (q: QueuedPrompt) => {
@@ -494,16 +511,18 @@ function Conversation({ vaultId, chatId }: { vaultId: string; chatId: string }) 
         return;
       }
     }
-    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(e.ctrlKey || e.metaKey); }
   };
 
   /** Prompts go to the server one after the other, in the order sent; a busy chat's prompt waits behind its turn (#155). */
   const sendChain = useRef<Promise<void>>(Promise.resolve());
   const localIds = useRef(0);
-  const send = () => {
+  /** `now` (Ctrl/Cmd+Enter): a busy chat's reply is interrupted and this message runs next. */
+  const send = (now = false) => {
     const t = text.trim();
     const sending = draftRef.current;
     if ((!t && !sending.chips.length) || uploading) return;
+    atEnd.current = true;
     setText('');
     // The box shrinks back to one row (a long prompt had grown it), so the next ghost text sits in a one-line box.
     if (composer.current) composer.current.style.height = '';
@@ -528,6 +547,7 @@ function Conversation({ vaultId, chatId }: { vaultId: string; chatId: string }) 
           turn: c.turn === 'idle' ? 'queued' : c.turn,
         });
         follow();
+        if (now && !asPending) await sendNow(id);
       } catch (e) {
         if (asPending) setPending((p) => (p?.id === local ? null : p));
         setChat((c) => c && { ...c, queued: c.queued.filter((q) => q.id !== local) });
@@ -558,7 +578,7 @@ function Conversation({ vaultId, chatId }: { vaultId: string; chatId: string }) 
   return (
     <>
       <div className="sr-only" aria-live="polite" data-testid="chat-live">{said}</div>
-      <div className="scroll" ref={scroller} tabIndex={0} role="region" aria-label="Messages" onMouseUp={copySelection}
+      <div className="scroll" ref={scroller} onScroll={onScroll} tabIndex={0} role="region" aria-label="Messages" onMouseUp={copySelection}
         onTouchEnd={copySelection} onKeyUp={(e) => { if (e.shiftKey && !e.metaKey && !e.ctrlKey) copySelection(e); }}>
         {(chat?.readonly || conflict) && <div className="banner warn" data-testid="chat-readonly">The vault is in conflict — the AI can only read, not change notes, until it is resolved.</div>}
         <div className="msgs" data-testid="chat-messages">
@@ -597,6 +617,7 @@ function Conversation({ vaultId, chatId }: { vaultId: string; chatId: string }) 
               <div className="q-acts">
                 <span className="q-tag">Queued</span>
                 {/* Not before the server has it (its id). */}
+                <button className="ib sm" aria-label="Send queued message now" title="Send now: interrupts the reply" data-testid="queued-now" disabled={q.id.startsWith('local-')} onClick={() => void sendNow(q.id)}><Icon n="arrow_up_circle" size={17} /></button>
                 <button className="ib sm" aria-label="Edit queued message" title="Edit: back into the message box" data-testid="queued-edit" disabled={q.id.startsWith('local-')} onClick={() => void editQueued(q)}><Icon n="pencil" size={15} /></button>
                 <button className="ib sm" aria-label="Remove queued message" title="Remove" data-testid="queued-remove" disabled={q.id.startsWith('local-')} onClick={() => void removeQueued(q)}><Icon n="xmark" size={15} /></button>
               </div>
@@ -635,7 +656,7 @@ function Conversation({ vaultId, chatId }: { vaultId: string; chatId: string }) 
           </div>
           {/* While the AI works, the composer stays usable (#155): Send queues the next message, Stop is always there. */}
           {busy && <button className="send stop" data-testid="chat-stop" aria-label="Stop" onClick={() => void stop()}><Icon n="stop_fill" size={16} /></button>}
-          {(!busy || hasDraft) && <button className="send" data-testid="chat-send" aria-label={busy ? 'Queue message' : 'Send'} title={busy ? 'Sends when the AI is done' : undefined}
+          {(!busy || hasDraft) && <button className="send" data-testid="chat-send" aria-label={busy ? 'Queue message' : 'Send'} title={busy ? 'Sends when the AI is done · Ctrl/⌘+Enter: interrupt and send now' : undefined}
             disabled={!hasDraft || uploading > 0 || !online} onClick={() => send()}><Icon n="arrow_up" size={20} /></button>}
         </div>
       </div>

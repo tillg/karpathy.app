@@ -19,6 +19,19 @@ const TABS = [
   { id: 'changes', label: 'Changes', icon: 'arrow_2_circlepath' },
 ] as const;
 
+const REACH_TEXT = {
+  offline: 'Offline: no network.',
+  unreachable: 'Can’t reach the server. Is Tailscale on?',
+  down: 'The server is up, but the app doesn’t answer.',
+};
+
+/** Above every pane and layout: the app works from its cache, whatever it looks like. */
+function ReachBanner() {
+  const { reach } = useApp();
+  if (reach === 'online') return null;
+  return <div className="reach-banner" role="status" data-testid="offline-banner" data-reach={reach}><b>{REACH_TEXT[reach]}</b> Showing cached notes, read-only.</div>;
+}
+
 export function Shell() {
   const s = useApp();
   const { phone, wide, phoneTab, phoneNote, status } = s;
@@ -93,6 +106,7 @@ export function Shell() {
     <>
       {/* Page heading + banner landmark for screen readers (issue #47); the panes are main/aside. */}
       <header className="sr-only"><h1>karpathy.app{s.active ? ` — ${s.active.name}` : ''}</h1></header>
+      <ReachBanner />
       <div id="app" className={cls} hidden={s.admin !== null} data-sb={pos('sidebar')} data-dt={pos('detail')} data-ch={pos('chat')}>
         <Sidebar inert={inert('sidebar')} />
         <NotePane inert={inert('detail')} />

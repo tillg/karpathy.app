@@ -51,6 +51,8 @@ export interface Harness {
   listSessions(dir: string): Promise<Omit<ChatSummary, 'turn'>[]>;
   createSession(dir: string, title?: string): Promise<string>;
   sessionExists(dir: string, id: string): Promise<boolean>;
+  /** The chat a session belongs to: itself, or for a subagent's session the one that started it. */
+  rootSession(dir: string, id: string): Promise<string>;
   messages(dir: string, id: string): Promise<ChatMessage[]>;
   /** Every session of a directory, children included (the usage report counts their tokens too). */
   usageSessions(dir: string): Promise<{ id: string; updatedAt: number }[]>;
@@ -134,6 +136,11 @@ export class OpencodeHarness implements Harness {
   async sessionExists(dir: string, id: string) {
     const r = await this.c.session.get({ directory: dir, sessionID: id });
     return r.data !== undefined && (r.data as { directory?: string }).directory === dir;
+  }
+
+  async rootSession(dir: string, id: string): Promise<string> {
+    const { parentID } = unwrap(await this.c.session.get({ directory: dir, sessionID: id }), 'session.get');
+    return parentID ? this.rootSession(dir, parentID) : id;
   }
 
   async messages(dir: string, id: string) {

@@ -1,7 +1,7 @@
 ---
 title: "Functional: karpathy.app"
 created: 2026-10-01
-edited: 2026-11-16
+edited: 2026-12-22
 ---
 
 # Functional: karpathy.app
@@ -607,8 +607,11 @@ of GitHub's version vs. the app's (or "deleted on GitHub / in this app"), with *
   numbers (`4K / 16K`, `29K / 1M`; exact below 1,000; browser's number format), tooltip `22 % of <model>'s context ·
   drops when the chat is compacted`. It updates live while a reply streams. Window unknown → only `4K tokens`, no
   bar. Color: normal below 70 %, warning from 70 %, critical from 90 %.
-- **Send** (Enter; Shift+Enter for a newline) and **Stop**. One turn runs per vault at a time; others wait
-  ("Waiting for other chat…" / "Waiting for sync…").
+- **Send** (Enter; Shift+Enter for a newline) and **Stop**.
+- **Chats side by side** (#174): every chat of a vault answers on its own, none waits for another; the chat list marks
+  each running one. Within one chat, one turn runs at a time. Two chats that change the same note both write to it; the
+  Changes panel shows the result. A turn that starts next to a running one doesn't pull first. While a commit or pull
+  waits for the running turns to end, a new turn waits behind it ("Waiting for other chat…" / "Waiting for sync…").
 - **Type ahead while the AI works** (#155): the message box stays usable during a reply. A message sent meanwhile
   (Enter, or Send, which shows next to Stop once something is typed) waits as a **queued** bubble (dashed outline,
   "Queued") below the reply and goes out by itself when the turn ends, in the order sent; up to 10 can wait per chat.
@@ -619,9 +622,13 @@ of GitHub's version vs. the app's (or "deleted on GitHub / in this app"), with *
   and nothing is lost. A turn that fails does not drop the messages queued behind it; a message whose own turn fails
   before it reaches the AI goes back into the message box. A queued message is not given to the running turn: it is
   the next turn (the AI sees it only after its current reply).
+- **Send now:** Ctrl+Enter or ⌘+Enter while the AI works, or the ↑ button of a queued bubble (touch), interrupts the
+  reply and runs that message next. What the AI wrote so far stays in the chat and its file changes stay in the vault;
+  the other queued messages keep waiting.
 - **Streaming reply** with Markdown and wikilinks, collapsible "Thinking", **tool chips** for files read, changed and
   opened (changed and opened ones open the note; long paths end in "…", the full path is the tooltip), and a footer
-  listing the changed pages. A chat scrolled to the end stays at the end when its width changes.
+  listing the changed pages. A chat scrolled to the end follows the reply and stays at the end when its width changes;
+  scrolled up, it keeps its position while the reply goes on (#173), until the user scrolls back to the end or sends.
 - **Error pills say where a failure came from** (#169): a reply that fails (the provider is out of credits, rate
   limits, a timeout, …) ends in a red pill that names the tool that was running when it failed ("During tool websearch:
   Insufficient credits") or, with no tool running, the model ("From the model qwen3-8b: …"). Also after a reload. The
@@ -981,10 +988,10 @@ stateDiagram-v2
   direction LR
   [*] --> idle
   idle --> queued: prompt
-  queued --> running: own turn + pull done
+  queued --> running: own turn + pull done (no pull next to a running chat)
   queued --> idle: stop / pull failed
   running --> idle: AI finished / stop / error
-  running --> queued: AI finished, more of the chat's prompts wait
+  running --> queued: AI finished or send now, more of the chat's prompts wait
 ```
 
 Note save: Saved → Unsaved changes → Saving… → Saved, with side states *retrying*, *stale* (dialog: reload or
@@ -1000,7 +1007,11 @@ both; a later change can restrict admin mode, taking nothing away from users. Th
 ## Edge cases and known limitations
 
 - **Offline:** read-only. Cached vault list, trees and previously opened notes are shown; edits are kept as local
-  drafts and saved when back online; search and chat are unavailable.
+  drafts and saved when back online; search and chat are unavailable. A bar above the whole app says why: "Offline: no
+  network", "Can't reach the server. Is Tailscale on?" (a network, but no answer within 6 s) or "The server is up, but
+  the app doesn't answer". The app asks the server at start, when it becomes visible, when the network changes and every
+  20 s (every 5 s while there is no answer). Once connected it takes two failed checks in a row, so a lost connection
+  shows after up to about half a minute. A browser can't see Tailscale itself: the hint is a guess.
 - Created `Sources/` / `Wiki/` are never committed for the user, and `Schema/` is never created. A repo where a
   required folder exists only under another name (not just another case) gets a new, empty one.
 - The token test shows an expiry only for tokens GitHub reports one for, and scopes only for classic tokens (the app

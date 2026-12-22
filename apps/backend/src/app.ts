@@ -428,6 +428,11 @@ export function createApp(d: AppDeps) {
   api.delete('/vaults/:id/chats/:chatId/queue/:promptId', async (req, res) => {
     res.json(await chat().unqueue(req.params.id!, req.params.chatId!, req.params.promptId!));
   });
+  // Send now: interrupts the chat's running turn, so this queued prompt runs next.
+  api.post('/vaults/:id/chats/:chatId/queue/:promptId/now', async (req, res) => {
+    await chat().sendNow(req.params.id!, req.params.chatId!, req.params.promptId!);
+    res.status(204).end();
+  });
   // The answering tab's result for a browser call (#151); validated and written once by BrowserCalls.
   api.post('/vaults/:id/chats/:chatId/browser-calls/:callId', async (req, res) => {
     await d.vaults.browserCalls.answer(req.params.id!, req.params.chatId!, req.params.callId!, req.body);

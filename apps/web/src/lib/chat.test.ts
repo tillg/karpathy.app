@@ -151,6 +151,14 @@ describe('queued prompts (#155)', () => {
     expect(applyChatEvent({ ...c, started: undefined }, { type: 'queue', queued: [] }).started).toBeUndefined();
   });
 
+  it('a prompt whose message came with, or before, its adoption leaves no second bubble', () => {
+    const first = { id: 'f', text: 'first' };
+    let c = applyChatEvent({ ...empty, turn: 'queued', queued: [first] }, { type: 'queue', queued: [], started: 'f' });
+    c = applyChatEvent(c, { type: 'turn', state: 'running' });
+    c = applyChatEvent(c, { type: 'message', message: { id: 'uf', role: 'user', createdAt: 1 } });
+    c = applyChatEvent(c, { type: 'part', messageId: 'uf', part: { type: 'text', id: 'pf', text: 'first' } });
+    expect(settlePending(adoptStarted(null, c)!.pending, c)).toBe('drop');
+  });
   it('the started prompt becomes the pending bubble until the server has its message', () => {
     const c: ChatView = { ...empty, turn: 'queued', started: q2 };
     const r = adoptStarted(null, c);

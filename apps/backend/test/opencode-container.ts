@@ -25,6 +25,12 @@ export const DEAD_MODEL = 'dead/kai-no-such-model';
 /** A second dead model, to observe a model switch without an LLM. */
 export const DEAD_MODEL_2 = 'dead/kai-no-such-model-2';
 const DEAD_BASE_URL = 'http://127.0.0.1:4096/no-such-provider/v1';
+/**
+ * A model whose provider accepts the request and never answers, so a turn runs until it is stopped (parallel turns,
+ * send now). Only with `startOpencode`'s `hanging` option.
+ */
+export const HANGING_MODEL = 'hanging/kai-never-answers';
+const HANGING_PORT = 4999;
 export const TEST_ROOT = resolve(REPO, 'tmp/test-run');
 
 const OPENROUTER_KEY_FILE = join(REPO, 'deploy/secrets/openrouter_api_key');
@@ -147,7 +153,7 @@ export type TestModels = ReturnType<typeof pickTestModels>;
  * fail fast and deterministically, no model server or key needed. With `models` (testModels(), the @llm tier) it
  * also gets OpenRouter from deploy/settings/, as in production. `env` adds container env.
  */
-export async function startOpencode(vaultsDir: string, env: Record<string, string> = {}, models?: TestModels) {
+export async function startOpencode(vaultsDir: string, env: Record<string, string> = {}, models?: TestModels, opts: { hanging?: boolean } = {}) {
   ensureImage();
   ensureEgress();
   await mkdir(vaultsDir, { recursive: true });
@@ -162,7 +168,9 @@ export async function startOpencode(vaultsDir: string, env: Record<string, strin
   // DEAD_MODEL_2 declares image input, so the settings can be seen reporting what a model reads.
   const dead = { npm: '@ai-sdk/openai-compatible', name: 'Dead (tests)', options: { baseURL: DEAD_BASE_URL },
     models: { [id(DEAD_MODEL)]: model(DEAD_MODEL), [id(DEAD_MODEL_2)]: { ...model(DEAD_MODEL_2), modalities: { input: ['text', 'image'], output: ['text'] } } } };
-  const provider: Record<string, unknown> = { dead };
+  const hanging = { npm: '@ai-sdk/openai-compatible', name: 'Hanging (tests)', options: { baseURL: `http://127.0.0.1:${HANGING_PORT}/v1` },
+    models: { [id(HANGING_MODEL)]: model(HANGING_MODEL) } };
+  const provider: Record<string, unknown> = { dead, ...(opts.hanging ? { hanging } : {}) };
   const containerEnv: Record<string, string> = { OPENCODE_MODEL: models?.model ?? DEAD_MODEL };
   // Secrets reach `docker run` through its own env and are passed by name, so they never show in a command line.
   const secretEnv: Record<string, string> = {};
@@ -213,6 +221,8 @@ export async function startOpencode(vaultsDir: string, env: Record<string, strin
     }
     await new Promise((r) => setTimeout(r, 300));
   }
+  // HANGING_MODEL's port: every connection is accepted and stays silent.
+  if (opts.hanging) docker('exec', '-d', name, 'nc', '-lk', '-p', String(HANGING_PORT), '-e', 'sleep', '3600');
   return {
     url,
     name,

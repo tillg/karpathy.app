@@ -137,33 +137,31 @@ test.describe('chat in Conflict (plan P5)', () => {
   });
 });
 
-test.describe('one running turn per vault (plan P4)', () => {
-  test('@llm a prompt in a second chat shows "Waiting for other chat…" while the first chat\'s turn runs', async ({ page, vault }) => {
-    test.setTimeout(10 * 60_000);
-    page.on('dialog', (d) => void d.accept());
+test.describe('chats run side by side (#174)', () => {
+  test('@llm a second chat is answered while the first chat\'s turn still runs', async ({ page, vault }) => {
+    test.setTimeout(5 * 60_000);
     await openApp(page, vault.id);
-    // Chat A: a real (slow) model turn holds the vault's turn slot.
+    // Chat A: a real (slow) model turn.
     await page.getByTestId('new-chat').click();
     await expect(page.getByTestId('chat-messages')).toContainText('New chat');
-    await page.getByTestId('chat-composer').fill('Write a very long, detailed essay (at least 2000 words) about the history of note-taking.');
+    await page.getByTestId('chat-composer').fill('Write a very long, detailed essay (at least 2000 words) about the history of note-taking. Do not use any tools.');
     await page.getByTestId('chat-send').click();
     await expect(page.getByTestId('chat-stop')).toBeVisible();
     await page.getByTestId('chat-back').click();
     await expect(page.getByTestId('chat-item')).toHaveCount(1);
-    // Chat B: queued behind A. Wait until B is open before typing (leaving a chat is async).
+    // Chat B: answered to the end. Wait until B is open before typing (leaving a chat is async).
     await page.getByTestId('new-chat').click();
     await expect(page.getByTestId('chat-messages')).toContainText('New chat');
-    await page.getByTestId('chat-composer').fill('Say hi.');
+    await page.getByTestId('chat-composer').fill('Reply with the single word BETA and nothing else. Do not use any tools.');
     await page.getByTestId('chat-send').click();
-    await expect(page.getByTestId('chat-queued')).toHaveText('Waiting for other chat…');
-    await expect(page.getByTestId('chat-stop')).toBeVisible();
-    // Clean up: stop B, then A.
-    await page.getByTestId('chat-stop').click();
-    await expect(page.getByTestId('chat-queued')).toBeHidden();
+    await expect(page.getByTestId('assistant-message')).toContainText('BETA', { timeout: 60_000 });
+    await expect(page.getByTestId('chat-stop')).toBeHidden({ timeout: 60_000 });
+    // A still runs. Clean up: stop it.
     await page.getByTestId('chat-back').click();
-    await page.getByTestId('chat-item').filter({ hasText: 'Write a very long' }).click();
-    await expect(page.getByTestId('chat-stop').or(page.getByTestId('chat-send'))).toBeVisible({ timeout: 20_000 });
-    if (await page.getByTestId('chat-stop').isVisible()) await page.getByTestId('chat-stop').click();
-    await expect(page.getByTestId('chat-send')).toBeVisible({ timeout: 60_000 });
+    const a = page.getByTestId('chat-item').filter({ hasText: 'Write a very long' });
+    await expect(a.getByTestId('chat-turn')).toHaveText('Running');
+    await a.click();
+    await page.getByTestId('chat-stop').click();
+    await expect(page.getByTestId('chat-stop')).toBeHidden({ timeout: 60_000 });
   });
 });

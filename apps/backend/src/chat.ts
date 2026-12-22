@@ -38,8 +38,13 @@ const withoutUndefined = <T extends object>(o: T): T => Object.fromEntries(Objec
 interface Running {
   chatId: string;
   release: Release;
-  /** Set once the prompt call returned or opencode reported busy; guards against stale idles. */
+  /**
+   * Set once opencode reported the session busy. Not when the prompt call returns: an aborted turn ends in two idle
+   * events, and the second can arrive after the chat's next prompt was sent.
+   */
   started: boolean;
+  /** The prompt call returned: from then on a session missing from opencode's busy list has ended (missed events). */
+  sent?: boolean;
   /** The harness event stream dropped during the turn (e.g. opencode restarted, #28). */
   interrupted?: boolean;
   readonly: boolean;
@@ -48,25 +53,42 @@ interface Running {
   tabId?: string;
   /** False while still waiting for the lock (the slot is only reserved). */
   holding: boolean;
-  /** Paths the AI wrote in this turn: when it ends, the pictures those pages show move next to them. */
-  edited: Set<string>;
+  /** Subagent sessions (`task`) whose browser calls belong to this turn (#151). */
+  children: Set<string>;
   /** The prompt this turn runs, once it left the queue: Stop hands it back while it has not reached opencode. */
   turn?: Turn;
   /** Set when the prompt goes to opencode (the 'running' event): from then on Stop aborts it there. */
   prompted?: boolean;
   /** Stopped after it left the queue: it never goes to opencode, or is aborted there once its prompt call returns. */
   aborted?: boolean;
+  /**
+   * A message sent now interrupts it before opencode reported it busy: it is aborted once it does. Until then opencode
+   * may not have stored its prompt, and an abort would lose it.
+   */
+  superseded?: boolean;
 }
 
 interface VaultChats {
   queue: Turn[];
-  running: Running | null;
+  /** The running turns by chat (#174): one per chat, side by side. */
+  running: Map<string, Running>;
+  /** A turn is getting the lock (one at a time, so that turns sent together share one pull). */
+  starting: boolean;
+  /** Paths the AI wrote since no turn ran: when the last running turn ends, the pictures those pages show move next to them. */
+  edited: Set<string>;
+  /** Pictures are being moved under the last turn's lock: no turn may join meanwhile. */
+  tidying: boolean;
   /** Sessions found busy at startup that we didn't start; the lock is held until they're idle. */
   adopted: { ids: Set<string>; release: Release } | null;
   unsubscribe: () => void;
   /** Directory the subscription is for; a vault-root change needs a new one. */
   dir: string;
   listeners: Map<string, Set<Listener>>;
+  /**
+   * Per chat: the text and thinking parts streamed in its turn. opencode stores a part's text only once the part is
+   * complete, so a client that connects in the middle gets them from here.
+   */
+  live: Map<string, Map<string, Extract<ChatEvent, { type: 'part' }>>>;
   poll?: NodeJS.Timeout;
 }
 
@@ -76,9 +98,10 @@ const POLL_MS = 3000;
 const SYNC_WAIT_MS = 10_000;
 
 /**
- * Chats = opencode sessions, one vault each (mvp §3.2 Chat API). One running turn per vault;
- * more prompts queue. Every turn starts with a pull under the exclusive lock, then holds the
- * shared lock until opencode reports the session idle. Turns outlive client connections.
+ * Chats = opencode sessions, one vault each (mvp §3.2 Chat API). One running turn per chat, chats side by side (#174);
+ * a chat's further prompts queue. A turn starts with a pull under the exclusive lock, or joins the turns already
+ * running without one, then holds the shared lock until opencode reports the session idle. Turns outlive client
+ * connections.
  */
 export class ChatService {
   private v = new Map<string, VaultChats>();
@@ -147,9 +170,9 @@ export class ChatService {
     this.refuseUnsafe(vaultId);
     const dir = this.dir(vaultId);
     let c = this.v.get(vaultId);
-    if (c && (c.dir === dir || c.running || c.queue.length)) return c;
+    if (c && (c.dir === dir || c.running.size || c.queue.length)) return c;
     if (c) this.vaultRemoved(vaultId);
-    c = { queue: [], running: null, adopted: null, listeners: new Map(), unsubscribe: () => undefined, dir };
+    c = { queue: [], running: new Map(), starting: false, edited: new Set(), tidying: false, adopted: null, listeners: new Map(), live: new Map(), unsubscribe: () => undefined, dir };
     this.v.set(vaultId, c);
     c.unsubscribe = this.harness.subscribe(
       dir,
@@ -165,7 +188,7 @@ export class ChatService {
     } catch (e) {
       release?.();
       // Another request may already use this entry (queued or running turn): keep it then.
-      if (!c.running && c.queue.length === 0) this.vaultRemoved(vaultId);
+      if (!c.running.size && c.queue.length === 0) this.vaultRemoved(vaultId);
       throw e;
     }
     if (busy.length > 0) {
@@ -230,7 +253,7 @@ export class ChatService {
   turnState(vaultId: string, chatId: string): TurnState {
     const c = this.v.get(vaultId);
     // A running chat may have more prompts queued (#155): it stays running until its turn ends.
-    if (c?.running?.holding && c.running.chatId === chatId) return 'running';
+    if (c?.running.get(chatId)?.holding) return 'running';
     if (c?.adopted?.ids.has(chatId)) return 'running';
     // A turn stays in the queue until it holds the lock (the pull may still be running).
     if (c?.queue.some((t) => t.chatId === chatId)) return 'queued';
@@ -357,6 +380,23 @@ export class ChatService {
     return this.returned(vaultId, t);
   }
 
+  /**
+   * Send now: the queued prompt goes to the front of its chat's queue and the chat's running turn is interrupted, so it
+   * runs next. The other queued prompts stay. What the AI wrote so far stays in the chat, so it knows where it was.
+   */
+  async sendNow(vaultId: string, chatId: string, id: string): Promise<void> {
+    await this.chats(vaultId);
+    const c = this.v.get(vaultId)!;
+    const t = c.queue.find((q) => q.chatId === chatId && q.id === id);
+    if (!t) throw new HttpError(404, 'That message is no longer waiting: it has started or was removed.', 'not-queued');
+    c.queue = [t, ...c.queue.filter((q) => q !== t)];
+    void this.saveQueue(vaultId);
+    this.emitQueue(vaultId, chatId);
+    const running = c.running.get(chatId);
+    if (running?.holding && !running.started) running.superseded = true;
+    else if (running?.holding || c.adopted?.ids.has(chatId)) await this.harness.abort(this.dir(vaultId), chatId);
+  }
+
   /** opencode names new sessions "New session - <date>"; name the chat after its first prompt (the UI cuts it with CSS; the cap only guards pasted walls of text). */
   private async titleFromFirstPrompt(vaultId: string, chatId: string, text: string) {
     const dir = this.dir(vaultId);
@@ -366,10 +406,10 @@ export class ChatService {
     await this.harness.setTitle(dir, chatId, title.length > 500 ? `${title.slice(0, 499)}…` : title).catch(() => undefined);
   }
 
-  /** What a queued turn waits for: another chat's turn, or a sync (pull/commit/…). */
+  /** What a queued turn waits for: a sync (pull/commit/…), or other chats' turns that a sync waits for. */
   private queuedEvent(vaultId: string): ChatEvent {
     const c = this.v.get(vaultId);
-    const turnAhead = Boolean(c?.running?.holding || c?.adopted || this.vaults.lock(vaultId).busy === 'turn');
+    const turnAhead = Boolean([...(c?.running.values() ?? [])].some((r) => r.holding) || c?.adopted || this.vaults.lock(vaultId).busy === 'turn');
     return { type: 'turn', state: 'queued', waiting: turnAhead ? 'turn' : 'sync' };
   }
 
@@ -381,7 +421,8 @@ export class ChatService {
     await this.chats(vaultId);
     const c = this.v.get(vaultId)!;
     const taken = this.takeBack(vaultId, chatId, new Set(c.queue.filter((t) => t.chatId === chatId).map((t) => t.id)));
-    const running = c.running?.holding && c.running.chatId === chatId ? c.running : null;
+    const reserved = c.running.get(chatId);
+    const running = reserved?.holding ? reserved : null;
     if (running && !running.prompted) {
       // Out of the queue, not at opencode yet (open page, attachment check): it never goes there, and comes back too.
       running.aborted = true;
@@ -400,9 +441,9 @@ export class ChatService {
    */
   stream(vaultId: string, chatId: string, send: Listener, end: () => void): () => void {
     const state = this.v.has(vaultId) ? this.turnState(vaultId, chatId) : 'idle';
-    const running = this.v.get(vaultId)?.running;
+    const running = this.v.get(vaultId)?.running.get(chatId);
     if (state === 'queued') send(this.queuedEvent(vaultId));
-    else send({ type: 'turn', state, ...(state === 'running' && running?.chatId === chatId && running.readonly ? { readonly: true } : {}) });
+    else send({ type: 'turn', state, ...(state === 'running' && running?.readonly ? { readonly: true } : {}) });
     // The queue as it is now: a prompt may have started since the client loaded the chat (#155).
     if (state !== 'idle') send({ type: 'queue', queued: this.queuedOf(vaultId, chatId) });
     if (state === 'idle') {
@@ -410,6 +451,7 @@ export class ChatService {
       return () => undefined;
     }
     const c = this.v.get(vaultId)!;
+    for (const e of c.live.get(chatId)?.values() ?? []) send(e);
     let set = c.listeners.get(chatId);
     if (!set) c.listeners.set(chatId, (set = new Set()));
     const l: Listener = (e) => {
@@ -425,45 +467,66 @@ export class ChatService {
 
   // ---- turn lifecycle ----
 
+  /**
+   * The lock for a chat's next turn. Next to running turns it joins them: no pull (it needs the vault to itself) and
+   * no skill refresh (it would end their sessions). Otherwise, or when a pull or commit waits, it takes its place in
+   * line, pulls and keeps the lock shared.
+   */
+  private async turnLock(vaultId: string, c: VaultChats): Promise<Release> {
+    const lock = this.vaults.lock(vaultId);
+    const joined = lock.holds('turn') && !c.tidying ? lock.tryShared('turn') : null;
+    if (joined) return joined;
+    return lock.exclusiveThenShared('turn', async () => {
+      await this.vaults.pullUnlocked(vaultId);
+      // After the pull and the agents move, before the prompt: no turn runs in this vault now.
+      // A running commit-message proposal would be cut off: the next listing refreshes instead.
+      if (!this.vaults.isProposing(vaultId))
+        await this.refreshSkills(vaultId).catch((e) => console.warn(`skill refresh ${vaultId}:`, (e as Error).message));
+    });
+  }
+
+  /** Starts the oldest queued prompt of a chat without a running turn, then the next chat's. */
   private async kick(vaultId: string) {
     const c = this.v.get(vaultId);
-    if (!c || c.running || c.queue.length === 0) return;
-    const turn = c.queue[0]!;
-    // Reserve the slot before awaiting anything, so a second kick doesn't start a turn too.
-    const running: Running = { chatId: turn.chatId, release: () => undefined, started: false, readonly: false, startedAt: Date.now(), holding: false, edited: new Set() };
-    c.running = running;
+    if (!c || c.starting) return;
+    const next = c.queue.find((t) => !c.running.has(t.chatId) && !c.adopted?.ids.has(t.chatId));
+    if (!next) return;
+    const { chatId } = next;
+    // Reserve the chat's slot before awaiting anything, so a second kick doesn't start a turn too.
+    c.starting = true;
+    const running: Running = { chatId, release: () => undefined, started: false, readonly: false, startedAt: Date.now(), holding: false, children: new Set() };
+    c.running.set(chatId, running);
     try {
-      running.release = await this.vaults.lock(vaultId).exclusiveThenShared('turn', async () => {
-        await this.vaults.pullUnlocked(vaultId);
-        // After the pull and the agents move, before the prompt: no turn runs in this vault now.
-        // A running commit-message proposal would be cut off: the next listing refreshes instead.
-        if (!this.vaults.isProposing(vaultId))
-          await this.refreshSkills(vaultId).catch((e) => console.warn(`skill refresh ${vaultId}:`, (e as Error).message));
-      });
+      running.release = await this.turnLock(vaultId, c);
     } catch (e) {
-      c.running = null;
-      // Stop, Edit or ✕ may have taken it back while it waited for the lock: then the queue's head is another prompt.
-      const i = c.queue.indexOf(turn);
+      c.starting = false;
+      c.running.delete(chatId);
+      // Stop, Edit or ✕ may have taken it back while it waited for the lock: then the error is nobody's.
+      const i = c.queue.indexOf(next);
       if (i >= 0) {
         c.queue.splice(i, 1);
         void this.saveQueue(vaultId);
-        this.emitQueue(vaultId, turn.chatId, turn.id);
-        this.emit(vaultId, turn.chatId, { type: 'error', message: `pull before the turn failed: ${(e as Error).message}` });
-        this.finish(vaultId, turn.chatId);
+        this.emitQueue(vaultId, chatId, next.id);
+        this.emit(vaultId, chatId, { type: 'error', message: `pull before the turn failed: ${(e as Error).message}` });
+        this.finish(vaultId, chatId);
       }
       return void this.kick(vaultId);
     }
-    if (c.queue[0] !== turn) {
-      // Aborted while waiting for the lock.
+    c.starting = false;
+    // The chat's first prompt now: the one it started for may have been taken back or overtaken (send now) meanwhile.
+    const turn = c.queue.find((t) => t.chatId === chatId);
+    if (!turn) {
       running.release();
-      c.running = null;
+      c.running.delete(chatId);
       return void this.kick(vaultId);
     }
-    c.queue.shift();
+    c.queue.splice(c.queue.indexOf(turn), 1);
     void this.saveQueue(vaultId);
     running.holding = true;
     running.turn = turn;
     this.emitQueue(vaultId, turn.chatId, turn.id);
+    // The next chat needn't wait for this one.
+    void this.kick(vaultId);
     // A prompt sent while its chat was busy brings its open page now (#155).
     if (turn.openPage !== undefined)
       await (turn.openPage ? writeOpenPage(this.vaults.vaultsPath(), turn.chatId, turn.openPage) : removeOpenPage(this.vaults.vaultsPath(), turn.chatId)).catch(() => undefined);
@@ -471,14 +534,14 @@ export class ChatService {
     const unsafe = this.vaults.harnessConfigIn(vaultId);
     if (unsafe) {
       this.emit(vaultId, turn.chatId, { type: 'error', message: unsafeMessage(unsafe) });
-      return this.endTurn(vaultId);
+      return this.endTurn(vaultId, turn.chatId);
     }
     // Checked now, not at prompt time: a file may be discarded while the turn waits.
     try {
       for (const path of turn.attachments ?? []) await this.vaults.checkAttachment(vaultId, path);
     } catch (e) {
       this.emit(vaultId, turn.chatId, { type: 'error', message: (e as Error).message });
-      return this.endTurn(vaultId);
+      return this.endTurn(vaultId, turn.chatId);
     }
     // A command turn: `/name` of one of the vault's commands; any other text is a plain turn.
     let instructions: string | undefined;
@@ -486,10 +549,10 @@ export class ChatService {
       instructions = await this.instructionsFor(vaultId, turn.text);
     } catch (e) {
       this.emit(vaultId, turn.chatId, { type: 'error', message: (e as Error).message });
-      return this.endTurn(vaultId);
+      return this.endTurn(vaultId, turn.chatId);
     }
     // Stopped while it got ready: Stop already handed the prompt back.
-    if (running.aborted) return this.endTurn(vaultId);
+    if (running.aborted) return this.endTurn(vaultId, turn.chatId);
     running.prompted = true;
     running.readonly = this.vaults.isConflict(vaultId);
     running.startedAt = Date.now();
@@ -508,13 +571,13 @@ export class ChatService {
         localTime: localTimeLine(new Date(), turn.timeZone, turn.locale),
         ...(turn.attachments?.length ? { files: turn.attachments.map((path) => ({ path, mime: uploadMime(path), url: pathToFileURL(posix.join(this.dir(vaultId), path)).href })) } : {}),
       });
-      running.started = true;
+      running.sent = true;
       this.startPoll(vaultId);
       // Stopped while the prompt call was on its way: opencode may not have been busy yet when Stop aborted.
       if (running.aborted) await this.harness.abort(this.dir(vaultId), turn.chatId).catch(() => undefined);
     } catch (e) {
       this.emit(vaultId, turn.chatId, { type: 'error', message: (e as Error).message });
-      this.endTurn(vaultId);
+      this.endTurn(vaultId, turn.chatId);
     }
   }
 
@@ -527,7 +590,7 @@ export class ChatService {
     const lock = this.vaults.lock(vaultId);
     for (const end = Date.now() + SYNC_WAIT_MS; lock.busy === 'sync' && Date.now() < end; ) await new Promise((r) => setTimeout(r, 100));
     const c = this.v.get(vaultId);
-    const release = lock.busy === 'none' && !c?.running && !c?.adopted && !this.vaults.isProposing(vaultId) ? lock.tryShared('refresh') : null;
+    const release = lock.busy === 'none' && !c?.running.size && !c?.adopted && !this.vaults.isProposing(vaultId) ? lock.tryShared('refresh') : null;
     if (release) {
       try {
         await this.refreshSkills(vaultId);
@@ -622,19 +685,26 @@ export class ChatService {
     return commandInstructions(cmd.name, expandCommand(template, parsed.args));
   }
 
-  private endTurn(vaultId: string) {
+  private endTurn(vaultId: string, chatId: string) {
     const c = this.v.get(vaultId);
-    if (!c?.running) return;
-    const { chatId, release, interrupted, edited } = c.running;
-    c.running = null;
-    const pages = [...edited].filter((p) => /\.md$/i.test(p));
+    const running = c?.running.get(chatId);
+    if (!c || !running) return;
+    const { release, interrupted, children } = running;
+    c.running.delete(chatId);
+    // While other turns run, the pages they may be writing stay where they are; the last one to end tidies for all.
+    const last = this.vaults.lock(vaultId).count('turn') <= 1;
+    const pages = last ? [...c.edited].filter((p) => /\.md$/i.test(p)) : [];
+    if (last) c.edited.clear();
     // Under the turn lock still, so no next turn writes while pages move.
-    if (pages.length)
+    if (pages.length) {
+      c.tidying = true;
       void this.vaults.tidyAttachments(vaultId, pages)
         .catch((e: Error) => console.warn(`tidy attachments ${vaultId}:`, e.message))
-        .finally(release);
-    else release();
-    void this.vaults.browserCalls.closeVault(vaultId).catch(() => undefined);
+        .finally(() => { c.tidying = false; release(); });
+    } else release();
+    const calls = this.vaults.browserCalls;
+    if (last) void calls.closeVault(vaultId).catch(() => undefined);
+    else for (const id of [chatId, ...children]) void calls.removeChat(vaultId, id).catch(() => undefined);
     if (interrupted)
       this.emit(vaultId, chatId, { type: 'error', message: 'The AI service restarted during this turn, so the answer may be incomplete. Send the prompt again.' });
     this.finish(vaultId, chatId);
@@ -643,11 +713,10 @@ export class ChatService {
     void this.titles.afterTurn(vaultId, chatId, Date.now());
   }
 
-  /** A chat's turn ended: idle, or queued while more of its prompts wait (#155; its streams go on). */
+  /** A chat's turn ended: idle, or queued while more of its prompts wait for their start (#155; its streams go on). */
   private finish(vaultId: string, chatId: string) {
     const queue = this.v.get(vaultId)?.queue ?? [];
-    // Its next prompt waits for the pull, or for another chat's prompt queued before it.
-    if (queue.some((t) => t.chatId === chatId)) this.emit(vaultId, chatId, { type: 'turn', state: 'queued', waiting: queue[0]!.chatId === chatId ? 'sync' : 'turn' });
+    if (queue.some((t) => t.chatId === chatId)) this.emit(vaultId, chatId, { type: 'turn', state: 'queued', waiting: 'sync' });
     else {
       this.emit(vaultId, chatId, { type: 'turn', state: 'idle' });
       this.endStreams(vaultId, chatId);
@@ -667,7 +736,7 @@ export class ChatService {
 
   private stopPollIfIdle(vaultId: string) {
     const c = this.v.get(vaultId);
-    if (c && !c.running && !c.adopted && c.poll) {
+    if (c && !c.running.size && !c.adopted && c.poll) {
       clearInterval(c.poll);
       c.poll = undefined;
     }
@@ -684,8 +753,17 @@ export class ChatService {
       return;
     }
     if (c.adopted) for (const id of [...c.adopted.ids]) if (!busy.includes(id)) this.endAdopted(vaultId, id);
-    if (c.running?.started && !busy.includes(c.running.chatId) && Date.now() - c.running.startedAt > POLL_MS) this.endTurn(vaultId);
+    for (const r of c.running.values()) if (r.sent && !r.started && busy.includes(r.chatId)) this.turnBusy(vaultId, r);
+    for (const r of [...c.running.values()]) if ((r.started || r.sent) && !busy.includes(r.chatId) && Date.now() - r.startedAt > POLL_MS) this.endTurn(vaultId, r.chatId);
     this.stopPollIfIdle(vaultId);
+  }
+
+  /** opencode works on the turn, so it has the prompt: a message sent now may interrupt it from here on. */
+  private turnBusy(vaultId: string, r: Running) {
+    r.started = true;
+    if (!r.superseded) return;
+    r.superseded = false;
+    void this.harness.abort(this.dir(vaultId), r.chatId).catch(() => undefined);
   }
 
   private endAdopted(vaultId: string, chatId: string) {
@@ -697,6 +775,7 @@ export class ChatService {
       c.adopted = null;
     }
     this.finish(vaultId, chatId);
+    void this.kick(vaultId);
   }
 
   private onEvent(vaultId: string, e: HarnessEvent) {
@@ -704,24 +783,26 @@ export class ChatService {
     if (!c) return;
     switch (e.type) {
       case 'file-edited':
-        c.running?.edited.add(e.path);
+        if (c.running.size) c.edited.add(e.path);
         void this.vaults.markAiTouched(vaultId, [e.path]).catch(() => undefined);
         return;
       case 'status':
         if (!e.sessionId) {
           // The harness stream dropped and reconnects (opencode restart?).
-          if (c.running?.holding) c.running.interrupted = true;
+          for (const r of c.running.values()) if (r.holding) r.interrupted = true;
           return void this.resync(vaultId);
         }
         if (e.state === 'idle' && c.adopted?.ids.has(e.sessionId)) return this.endAdopted(vaultId, e.sessionId);
-        if (c.running?.chatId !== e.sessionId) return;
-        if (e.state === 'busy') c.running.started = true;
-        else if (e.state === 'idle' && c.running.started) this.endTurn(vaultId);
+        {
+          const r = c.running.get(e.sessionId);
+          if (e.state === 'busy' && r) this.turnBusy(vaultId, r);
+          else if (e.state === 'idle' && r?.started) this.endTurn(vaultId, e.sessionId);
+        }
         return;
       case 'message':
         return this.emit(vaultId, e.sessionId, { type: 'message', message: e.message });
       case 'part':
-        if (e.part.type === 'tool' && e.part.call.browser && e.part.call.callId) this.browserCall(vaultId, e.sessionId, e.part.call, e.part.call.callId);
+        if (e.part.type === 'tool' && e.part.call.browser && e.part.call.callId) void this.browserCall(vaultId, e.sessionId, e.part.call, e.part.call.callId);
         return this.emit(vaultId, e.sessionId, { type: 'part', messageId: e.messageId, part: e.part });
       case 'text-delta':
         return this.emit(vaultId, e.sessionId, { type: 'text-delta', messageId: e.messageId, partId: e.partId, delta: e.delta });
@@ -732,19 +813,43 @@ export class ChatService {
   }
 
   /**
-   * A browser tool's part (#151): running → ask the turn's tab; done → the call is over. `chatId` is the part's
-   * session: a subagent's (`task`) when the tool runs there. A vault runs one turn at a time, so the running turn's
-   * tab answers either way; an adopted turn (backend restart) has no tab.
+   * A browser tool's part (#151): running → ask the turn's tab; done → the call is over. `sessionId` is a chat, or a
+   * subagent's session (`task`), whose call belongs to its chat's turn. An adopted turn (backend restart) has no tab.
    */
-  private browserCall(vaultId: string, chatId: string, call: ToolCall, callId: string) {
+  private async browserCall(vaultId: string, sessionId: string, call: ToolCall, callId: string) {
     if (call.status === 'pending') return;
-    if (call.status !== 'running') return this.vaults.browserCalls.close(vaultId, chatId, callId);
-    const tabId = this.v.get(vaultId)?.running?.tabId ?? null;
-    this.vaults.browserCalls.open({ vaultId, chatId, callId, tool: call.tool, input: {}, tabId });
+    if (call.status !== 'running') return this.vaults.browserCalls.close(vaultId, sessionId, callId);
+    const c = this.v.get(vaultId);
+    if (!c) return;
+    let turn = c.running.get(sessionId) ?? [...c.running.values()].find((r) => r.children.has(sessionId));
+    if (!turn && !c.adopted?.ids.has(sessionId)) {
+      const chatId = await this.harness.rootSession(this.dir(vaultId), sessionId).catch(() => sessionId);
+      turn = c.running.get(chatId);
+      // Its turn ended meanwhile: nobody waits for the answer.
+      if (!turn && !c.adopted?.ids.has(chatId)) return;
+      turn?.children.add(sessionId);
+    }
+    this.vaults.browserCalls.open({ vaultId, chatId: sessionId, callId, tool: call.tool, input: {}, tabId: turn?.tabId ?? null });
   }
 
   private emit(vaultId: string, chatId: string, e: ChatEvent) {
+    this.keepLive(vaultId, chatId, e);
     for (const l of [...(this.v.get(vaultId)?.listeners.get(chatId) ?? [])]) l(e);
+  }
+
+  private keepLive(vaultId: string, chatId: string, e: ChatEvent) {
+    const c = this.v.get(vaultId);
+    if (!c) return;
+    if (e.type === 'turn') return void c.live.delete(chatId);
+    if (e.type === 'part' && (e.part.type === 'text' || e.part.type === 'reasoning') && (c.running.has(chatId) || c.adopted?.ids.has(chatId))) {
+      let parts = c.live.get(chatId);
+      if (!parts) c.live.set(chatId, (parts = new Map()));
+      parts.set(e.part.id, e);
+    } else if (e.type === 'text-delta') {
+      // A part whose start was missed (backend restart) stays out: half a text must not replace what the client has.
+      const known = c.live.get(chatId)?.get(e.partId);
+      if (known && 'text' in known.part) c.live.get(chatId)!.set(e.partId, { ...known, part: { ...known.part, text: known.part.text + e.delta } });
+    }
   }
 
   vaultRemoved(vaultId: string) {

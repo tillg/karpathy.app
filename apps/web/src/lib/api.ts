@@ -152,6 +152,9 @@ export const api = {
   /** Takes a queued prompt back before it runs (#155). */
   unqueue: (id: string, chatId: string, promptId: string) =>
     json<ReturnedPrompt>('DELETE', `${v(id)}/chats/${encodeURIComponent(chatId)}/queue/${encodeURIComponent(promptId)}`),
+  /** Send now: interrupts the chat's reply, so this queued prompt runs next. */
+  sendNow: (id: string, chatId: string, promptId: string) =>
+    json<void>('POST', `${v(id)}/chats/${encodeURIComponent(chatId)}/queue/${encodeURIComponent(promptId)}/now`),
   answerBrowserCall: (id: string, chatId: string, callId: string, result: BrowserCallResult) =>
     json<void>('POST', `${v(id)}/chats/${encodeURIComponent(chatId)}/browser-calls/${encodeURIComponent(callId)}`, result),
 };

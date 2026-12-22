@@ -408,7 +408,6 @@ export function NotePane({ inert }: { inert?: boolean }) {
       {outlineOpen && note && isNote && !s.graphOpen && <OutlinePanel variant={phone ? 'sheet' : 'panel'} items={outline} info={info!} current={current} closeOutside={!phone && !wide}
         onJump={jumpTo} onClose={() => setOutlineOpen(false)} onGraph={() => { setOutlineOpen(false); s.setGraphScope('local'); s.setGraphOpen(true); }} />}
       <div className="scroll" ref={s.scrollRef} inert={s.graphOpen}>
-        {!online && <div className="banner warn" data-testid="offline-banner">Offline — showing cached notes, read-only.</div>}
         {note?.deleted && (
           <div className="banner warn" data-testid="deleted-banner">
             This note was deleted by the AI, another device or a discard.{note.dirty ? ' Your unsaved changes are still here.' : ''}
@@ -459,9 +458,9 @@ export function NotePane({ inert }: { inert?: boolean }) {
             {s.active?.state === 'clone-failed' ? (
               <p data-testid="clone-failed">Vault could not be cloned{s.active.error ? `: ${s.active.error}` : '.'}</p>
             ) : (
-              <p>{s.usable ? 'Pick a note from the file tree.' : s.active ? `Vault is ${s.active.state}…` : 'Add a vault to get started.'}</p>
+              <p>{s.usable ? 'Pick a note from the file tree.' : s.active ? `Vault is ${s.active.state}…` : s.online ? 'Add a vault to get started.' : 'No vaults cached on this device.'}</p>
             )}
-            {(!s.active || s.active.state === 'clone-failed') && (
+            {(s.active ? s.active.state === 'clone-failed' : s.online) && (
               <button className="btn" data-testid="manage-vaults-cta" onClick={() => void s.openAdmin('vaults', s.active?.id)}>{s.active ? 'Edit vault' : 'Manage vaults'}</button>
             )}
           </div>
